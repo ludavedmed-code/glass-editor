@@ -1286,7 +1286,10 @@ root.CADTEXT=M.cadText;root.CADFONTS=M.cadFonts})(typeof window!=="undefined"?wi
      - cadTextAnchor: a mirrored TECHNO1 text is written left-aligned at its right end, measured
        with the customer's own font widths (lib/glass/cadFonts.ts, compiled in by the build)
    Block names follow the customer's rule (24.12, items 4-5): ZOOM-<order>-D<door>-<serial>, so a paste
-   into her file never meets one of her blocks by the same name. */
+   into her file never meets one of her blocks by the same name.
+   The aluminium-door sheets (door.js, C3b) use the same converter with their own options (C.DOOR_OPTS):
+   the DUO frame template's layers, its TTF style, A4 landscape, and whole-door / arrow blocks named
+   DOOR|ARROW-<order>-D<sheet>-<n>-S<stamp> (as draft chker's frame DXF, lib/glass/geometry.ts toCadModels). */
 (function (root) {
   'use strict';
   const C = root.GCAD = root.GCAD || {};
@@ -1311,6 +1314,24 @@ root.CADTEXT=M.cadText;root.CADFONTS=M.cadFonts})(typeof window!=="undefined"?wi
   /** lines/boxes drawn on the editor's TEXT layer (the door-number box) -> draft chker's box layer */
   C.TEXT_GEOMETRY_LAYER = 'BLH-TXT3-5';
   C.HATCH_COLOR = 8;
+  /** the door sheets: editor layer -> the DUO frame template's layer, the same layer draft chker's frame DXF puts the same piece on */
+  C.DOOR_OPTS = {
+    layers: {
+      FRAME: 'BLH-1-5',        // door outline, leaves (frame DXF: the front view's lines)
+      HARDWARE: 'hazit-1',     // hinges, handles, panic bar ends
+      HIDDEN: 'BLH-1-5',       // dashed: closer, panic bar (frame DXF: DASHED lines on BLH-1-5)
+      PROFILE: 'pr',           // profile cross-sections in the table
+      TABLE: 'TEXT',           // profile + glass table lines
+      DIM: 'BLH-1-5',          // dimensions (style 1-100)
+      TEXT: 'TEXT',            // texts
+      ARROW: 'BLH-TXT1-5',     // opening arrow
+      DEFPOINTS: 'Defpoints',
+    },
+    textGeom: 'TEXT',          // the leaf-number boxes
+    ttf: 'Standard',           // the DUO template's arial.ttf style (it has no "Arial")
+    dashed: { linetype: 'DASHED', editor: 3.2, len: 0.75 },   // editor dash "2 1.2"; template DASHED pattern 0.75
+    paper: [297, 210],
+  };
   const LINEWEIGHTS = [0, 5, 9, 13, 15, 18, 20, 25, 30, 35, 40, 50, 53, 60, 70, 80, 90, 100, 106, 120, 140, 158, 200, 211];
   const DASHDOT_LEN = 1.0, EDITOR_DASH = 3.6;       // template DASHDOT pattern length; editor's dash-dot (2.2 .5 .4 .5)
   const ANSI31_SPACING = 3.1750;                    // ANSI31 line spacing at scale 1
@@ -1324,9 +1345,10 @@ root.CADTEXT=M.cadText;root.CADFONTS=M.cadFonts})(typeof window!=="undefined"?wi
   const lw = w => { const v = w * 100; return LINEWEIGHTS.reduce((a, b) => (Math.abs(b - v) < Math.abs(a - v) ? b : a)); };
   const r6 = v => Math.round(v * 1e6) / 1e6;
 
-  function layerFor(l, kind) {
-    if (l === 'TEXT' && kind !== 'text') return C.TEXT_GEOMETRY_LAYER;
-    const t = C.LAYERS[l];
+  /** o = the options of this export (cadModels: glass defaults, or C.DOOR_OPTS) */
+  function layerFor(l, kind, o) {
+    if (l === 'TEXT' && kind !== 'text') return o.textGeom;
+    const t = o.layers[l];
     if (!t) throw new CadError('CAD_LAYER_UNKNOWN', 'editor layer ' + l + ' has no template layer',
       'בשרטוט יש סוג קו שלא מוגדר לו מקום בקובץ התבנית (' + l + '). ה-DXF לא נוצר. שמרו גיבוי (תפריט ← שמירת גיבוי) ושלחו אותו לתמיכה.');
     return t;
@@ -1360,7 +1382,7 @@ root.CADTEXT=M.cadText;root.CADFONTS=M.cadFonts})(typeof window!=="undefined"?wi
    * One editor text -> a model TEXT. T = point transform, F = drawing units per paper mm.
    * Editor texts: s, x, y (middle of the capital height), h (capital height), al l|c|r, rot (90 = upwards).
    */
-  function textEntity(e, T, F, layer, tw) {
+  function textEntity(e, T, F, layer, tw, o) {
     let s = String(e.s);
     const h = e.h * F, rot = e.rot ? 90 : 0;
     const along = rot ? [0, 1] : [1, 0], up = rot ? [-1, 0] : [0, 1];
@@ -1374,7 +1396,7 @@ root.CADTEXT=M.cadText;root.CADFONTS=M.cadFonts})(typeof window!=="undefined"?wi
         halign: 0, valign: 0, at: pt(at, right, -h / 2), align: null, extra: { text_generation_flag: 2 } };
     }
     s = s.replace(/Ø/g, '%%c').replace(/°/g, '%%d').replace(/±/g, '%%p');
-    const style = !HEB.test(s) && /^[\x20-\x7e]*$/.test(s) ? 'romans' : 'Arial';
+    const style = !HEB.test(s) && /^[\x20-\x7e]*$/.test(s) ? 'romans' : o.ttf;
     const halign = e.al === 'r' ? 2 : e.al === 'c' ? 1 : 0;
     const p = pt(at, 0, 0);
     return { type: 'TEXT', layer, text: s, style, height: r6(h), width: 1, rotation: rot, halign, valign: 2, at: p, align: p };
@@ -1393,31 +1415,32 @@ root.CADTEXT=M.cadText;root.CADFONTS=M.cadFonts})(typeof window!=="undefined"?wi
    * Convert one sheet's editor entities. Returns {entities, groups} where groups = magnified circles
    * (their pieces still in paper units, to become blocks).
    */
-  function convert(E, T, F, tw, TH, issues) {
+  function convert(E, T, F, tw, TH, issues, o) {
     const out = [], used = new Set(), groups = new Map();
     for (const d of E) if (d.t === 'd') for (let j = d.from; j < d.to; j++) used.add(j);
     E.forEach((e, j) => {
       if (e.blk) { const g = groups.get(e.blk.id) || { tag: e.blk, items: [] }; g.items.push(e); groups.set(e.blk.id, g); return; }
       if (used.has(j)) return;
-      const ent = one(e, T, F, tw, TH, issues);
+      const ent = one(e, T, F, tw, TH, issues, o);
       if (ent) out.push(ent);
     });
     return { entities: out, groups };
   }
 
-  function one(e, T, F, tw, TH, issues) {
+  function one(e, T, F, tw, TH, issues, o) {
     switch (e.t) {
       case 'h': return null;                                  // click areas of the editor
       case 'l': {
         const ex = { lineweight: lw(e.w) };
-        if (e.d) ex.ltscale = r6(EDITOR_DASH * F / DASHDOT_LEN);
-        return { type: 'LINE', layer: layerFor(e.l), points: [T(e.a), T(e.b)], extra: ex };
+        if (e.d == 2 && o.dashed) { ex.linetype = o.dashed.linetype; ex.ltscale = r6(o.dashed.editor * F / o.dashed.len); }
+        else if (e.d) ex.ltscale = r6(EDITOR_DASH * F / DASHDOT_LEN);
+        return { type: 'LINE', layer: layerFor(e.l, null, o), points: [T(e.a), T(e.b)], extra: ex };
       }
       case 'p':
-        if (e.fill) return { type: 'HATCH', layer: layerFor(e.l), pattern: 'SOLID', scale: 1, loops: [e.p.map(T)], extra: { color: 256 } };
-        return { type: 'LWPOLYLINE', layer: layerFor(e.l), points: e.p.map(T), closed: !!e.c, extra: { lineweight: lw(e.w) } };
-      case 'c': return { type: 'ELLIPSE', layer: layerFor(e.l), center: T(e.c), major: [r6(e.r * F), 0], ratio: 1, extra: { lineweight: lw(e.w) } };
-      case 't': return textEntity(e, T, F, layerFor(e.l, 'text'), tw);
+        if (e.fill) return { type: 'HATCH', layer: layerFor(e.l, null, o), pattern: 'SOLID', scale: 1, loops: [e.p.map(T)], extra: { color: 256 } };
+        return { type: 'LWPOLYLINE', layer: layerFor(e.l, null, o), points: e.p.map(T), closed: !!e.c, extra: { lineweight: lw(e.w) } };
+      case 'c': return { type: 'ELLIPSE', layer: layerFor(e.l, null, o), center: T(e.c), major: [r6(e.r * F), 0], ratio: 1, extra: { lineweight: lw(e.w) } };
+      case 't': return textEntity(e, T, F, layerFor(e.l, 'text', o), tw, o);
       case 'H': {
         let loops = e.polys;
         if (e.inter && e.inter.length) {                    // inside the magnified circle: glass outline cut by the circle
@@ -1428,14 +1451,14 @@ root.CADTEXT=M.cadText;root.CADFONTS=M.cadFonts})(typeof window!=="undefined"?wi
         }
         const spacing = e.sp * F;
         const scale = e.pat === 'GLASS' ? spacing / GLASS_SPACING : spacing / ANSI31_SPACING;
-        return { type: 'HATCH', layer: layerFor(e.l), pattern: e.pat || 'ANSI31', scale: r6(scale), angle: 0, loops: loops.map(p => p.map(T)), extra: { color: C.HATCH_COLOR } };
+        return { type: 'HATCH', layer: layerFor(e.l, null, o), pattern: e.pat || 'ANSI31', scale: r6(scale), angle: 0, loops: loops.map(p => p.map(T)), extra: { color: C.HATCH_COLOR } };
       }
-      case 'd': return dimension(e, T, F, TH, issues);
+      case 'd': return dimension(e, T, F, TH, issues, o);
       default: return null;
     }
   }
 
-  function dimension(d, T, F, TH, issues) {
+  function dimension(d, T, F, TH, issues, o) {
     const pre = d.pre === 'Ø' ? '%%c' : d.pre || '';
     const text = pre ? pre + '<>' : '';
     const ov = dimOverride(F, d.val, TH);
@@ -1443,12 +1466,12 @@ root.CADTEXT=M.cadText;root.CADFONTS=M.cadFonts})(typeof window!=="undefined"?wi
       const p2 = T(d.p1), p3 = T(d.p2), base = T(d.base), angle = d.v ? 90 : 0;
       const len = d.v ? Math.abs(p3[1] - p2[1]) : Math.abs(p3[0] - p2[0]);
       if (Math.abs(len - d.val) > 0.01) issues.push({ val: d.val, drawn: r6(len) });
-      return { type: 'DIMENSION', layer: layerFor('DIM'), dimstyle: '1-100', text, p1: base, p2, p3, angle, textAt: T(d.mid), override: ov };
+      return { type: 'DIMENSION', layer: layerFor('DIM', null, o), dimstyle: '1-100', text, p1: base, p2, p3, angle, textAt: T(d.mid), override: ov };
     }
     const c = T(d.c), p = T(d.p), r = Math.hypot(p[0] - c[0], p[1] - c[1]);
     const size = d.k === 'dia' ? 2 * r : r;
     if (Math.abs(size - d.val) > 0.01) issues.push({ val: d.val, drawn: r6(size) });
-    return { type: 'DIMENSION', layer: layerFor('DIM'), dimstyle: '1-100', dimtype: d.k === 'dia' ? 'diameter' : 'radius', text: text || (d.k === 'dia' ? '%%c<>' : 'R<>'),
+    return { type: 'DIMENSION', layer: layerFor('DIM', null, o), dimstyle: '1-100', dimtype: d.k === 'dia' ? 'diameter' : 'radius', text: text || (d.k === 'dia' ? '%%c<>' : 'R<>'),
       center: c, point: p, textAt: T(d.mid), override: ov };
   }
 
@@ -1470,19 +1493,32 @@ root.CADTEXT=M.cadText;root.CADFONTS=M.cadFonts})(typeof window!=="undefined"?wi
   /**
    * The whole project -> {models, blocks} for the engine, or throws CadError (with a Hebrew message).
    * `buildFor(sheet)` runs the editor's build() in CADX mode and returns {E, U}.
+   * `opts` (optional): another template's layers / TTF style / paper (C.DOOR_OPTS), and `stamp` (yyMMddHHmmss)
+   * for the names of the blocks whose tag carries its own name family (`tag.fam`: the door sheets' DOOR / ARROW).
    */
-  C.cadModels = function cadModels(sheets, buildFor, tw, TH) {
+  C.cadModels = function cadModels(sheets, buildFor, tw, TH, opts) {
+    const o = Object.assign({ layers: C.LAYERS, textGeom: C.TEXT_GEOMETRY_LAYER, ttf: 'Arial', dashed: null, paper: [210, 297] }, opts);
+    if (o.stamp !== undefined && !/^\d{12}$/.test(o.stamp)) throw new Error('BAD_STAMP');
+    const tail = o.stamp ? '-S' + o.stamp : '', [PW, PH] = o.paper;
     const models = [], blocks = [], counters = new Map(), issues = [];
     for (const s of sheets) {
       const { E, U } = buildFor(s);
       const T = p => [r6(p[0] * U), r6(p[1] * U)];
-      const { entities, groups } = convert(E, T, U, tw, TH, issues);
-      entities.unshift({ type: 'LWPOLYLINE', layer: C.LAYERS.DEFPOINTS, points: [[0, 0], [210 * U, 0], [210 * U, 297 * U], [0, 297 * U]], closed: true });
+      const { entities, groups } = convert(E, T, U, tw, TH, issues, o);
+      entities.unshift({ type: 'LWPOLYLINE', layer: o.layers.DEFPOINTS, points: [[0, 0], [PW * U, 0], [PW * U, PH * U], [0, PH * U]], closed: true });
       const order = safe(s.tx && s.tx.order);
       for (const { tag, items } of groups.values()) {
         // the circle at real size around its centre: back by its magnification
         const Tb = p => [r6((p[0] - tag.c[0]) / tag.s), r6((p[1] - tag.c[1]) / tag.s)];
-        const inner = convert(items.map(x => { const { blk, ...rest } = x; return rest; }), Tb, 1 / tag.s, tw, TH, issues).entities;
+        const inner = convert(items.map(x => { const { blk, ...rest } = x; return rest; }), Tb, 1 / tag.s, tw, TH, issues, o).entities;
+        if (tag.fam) {
+          // a whole door / an arrow (door sheets): its family already says order + sheet; same drawing = same block
+          const fam = tag.fam, look = key(inner);
+          let b = blocks.find(x => x.fam === fam && x.look === look);
+          if (!b) { const n = (counters.get(fam) || 0) + 1; counters.set(fam, n); b = { name: fam + '-' + n + tail, fam, look, entities: inner }; blocks.push(b); }
+          entities.push({ type: 'INSERT', layer: '0', block: b.name, at: T(tag.c), scale: r6(tag.s * U) });
+          continue;
+        }
         const look = key(inner), plain = key(inner.map(mirrorX));
         const fam = 'ZOOM' + (order ? '-' + order : '');
         // same drawing (mirrored back, if mirrored) = same number; same number and side = same block (geometry.ts toCadModels)
@@ -1505,7 +1541,7 @@ root.CADTEXT=M.cadText;root.CADFONTS=M.cadFonts})(typeof window!=="undefined"?wi
         }
         entities.push({ type: 'INSERT', layer: '0', block: b.name, at: T(tag.c), scale: r6(tag.s * U) });
       }
-      models.push({ frame: [r6(210 * U), r6(297 * U)], entities });
+      models.push({ frame: [r6(PW * U), r6(PH * U)], entities });
     }
     if (issues.length) throw new CadError('CAD_NOT_TO_SCALE', JSON.stringify(issues.slice(0, 5)),
       'יש בשרטוט מידה שהקו שלה לא באורך המספר שלה (' + issues.map(i => i.val).slice(0, 3).join(', ') + '). ה-DXF לא נוצר, כי כל המידות בקובץ חייבות להיות אמיתיות.');
