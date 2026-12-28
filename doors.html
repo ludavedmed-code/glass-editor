@@ -109,7 +109,7 @@ button.back{flex:none;font-weight:700;border:2px solid var(--ink);white-space:no
 <dialog id="dlg" aria-labelledby="dt"><h2 id="dt"></h2><div id="db"></div><div id="df"></div></dialog><div id="shade" hidden></div><nav id="menu" hidden aria-label="כל האפשרויות"></nav><div id="toast" role="status" hidden></div><div id="pv" role="dialog" aria-modal="true" aria-label="תצוגת PDF" hidden><div id="pvbar"></div><div id="pvb"></div></div><div id="pages"></div>
 <input type="file" id="file" accept=".json,application/json" hidden>
 <script>
-/* compiled by scripts/build-standalone.mjs from lib/glass/cadFontWidths.ts, lib/glass/cadFonts.ts, lib/frames/cadText.ts, lib/glass/cadJoin.ts */
+/* compiled by scripts/build-standalone.mjs from lib/glass/cadFontWidths.ts, lib/glass/cadFonts.ts, lib/frames/cadText.ts, lib/glass/cadJoin.ts, lib/glass/holeTypes.ts */
 (function(root){const M={};const req=n=>{const k=n.replace(/^.*\//,"").replace(/\.ts$/,"");if(!M[k])throw new Error("missing module "+n);return M[k]};function def(name,fn){const module={exports:{}};fn(module.exports,req,module);M[name]=module.exports}
 def("cadFontWidths",function(exports,require,module){"use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
@@ -678,7 +678,66 @@ function joinClosedLines(entities) {
 }
 
 });
-root.CADTEXT=M.cadText;root.CADFONTS=M.cadFonts;root.CADJOIN=M.cadJoin})(typeof window!=="undefined"?window:globalThis);
+def("holeTypes",function(exports,require,module){"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.heightOf = exports.holeRadius = exports.arcP = exports.isHoleType = exports.HOLE_TYPE_IDS = exports.HOLE_TYPES = void 0;
+exports.holeShape = holeShape;
+exports.typeError = typeError;
+exports.HOLE_TYPES = {
+    slot: { n: "מוארך", c: "in", f: ["sw", "sh", "hc", "hy", "rad"], d: [22, 40] },
+    round: { n: "קידוח עגול", c: "in", f: ["sw", "hc", "cy"], d: [14, 14] },
+    csk: { n: "קידוח קוני", c: "in", f: ["sw", "a", "hc", "cy"], d: [14, 14, 26] },
+    two: { n: "שני קידוחים", c: "in", f: ["sw", "a", "hc", "cy"], d: [12, 50, 38] },
+    rect: { n: "מלבני", c: "in", f: ["sw", "sh", "rad", "hc", "hy"], d: [40, 60] },
+    ell: { n: "אליפסה", c: "in", f: ["sw", "sh", "hc", "hy"], d: [30, 50] },
+    cyl: { n: "צילינדר", c: "in", f: ["sw", "sh", "a", "hc", "hy"], d: [18, 34, 11] },
+};
+exports.HOLE_TYPE_IDS = Object.keys(exports.HOLE_TYPES);
+const isHoleType = (t) => typeof t === "string" && Object.prototype.hasOwnProperty.call(exports.HOLE_TYPES, t);
+exports.isHoleType = isHoleType;
+const arcP = (x, y, r, a, b) => {
+    const n = Math.max(4, Math.ceil(Math.abs(b - a) / 5));
+    return [...Array(n + 1)].map((_, i) => {
+        const t = (a + (b - a) * i / n) * Math.PI / 180;
+        return [x + r * Math.cos(t), y + r * Math.sin(t)];
+    });
+};
+exports.arcP = arcP;
+const holeRadius = (h) => Math.min(h.rad === "" || h.rad == null ? 1e9 : h.rad, h.sw / 2, h.sh / 2);
+exports.holeRadius = holeRadius;
+const heightOf = (t, sw, sh, a) => t === "round" || t === "csk" ? sw : t === "two" ? Math.round((a + sw) * 100) / 100 : sh;
+exports.heightOf = heightOf;
+function holeShape(h, x, y) {
+    if (!(0, exports.isHoleType)(h.type))
+        return [];
+    const w = h.sw, H = h.sh, m = x + w / 2, R = w / 2, a = h.a ?? 0;
+    switch (h.type) {
+        case "round": return [{ c: [m, y + R], r: R }];
+        case "csk": return [{ c: [m, y + R], r: R }, { c: [m, y + R], r: a / 2, csk: 1 }];
+        case "two": return [{ c: [m, y + R], r: R }, { c: [m, y + R + a], r: R }];
+        case "ell": return [{ p: (0, exports.arcP)(0, 0, 1, 0, 355).map(q => [m + q[0] * w / 2, y + H / 2 + q[1] * H / 2]) }];
+        case "cyl": {
+            const b = Math.asin(Math.min(1, a / w)) * 180 / Math.PI, q = a / 2;
+            return [{ p: [...(0, exports.arcP)(m, y + H - R, R, -90 + b, 270 - b), ...(0, exports.arcP)(m, y + q, q, 180, 360)] }];
+        }
+        default: {
+            const k = (0, exports.holeRadius)(h);
+            return [{ p: [...(0, exports.arcP)(x + w - k, y + k, k, -90, 0), ...(0, exports.arcP)(x + w - k, y + H - k, k, 0, 90), ...(0, exports.arcP)(x + k, y + H - k, k, 90, 180), ...(0, exports.arcP)(x + k, y + k, k, 180, 270)] }];
+        }
+    }
+}
+function typeError(t, sw, a) {
+    if (t === "cyl" && !(a > 0 && a < sw))
+        return "רוחב הצוואר חייב להיות קטן מקוטר הצילינדר";
+    if (t === "csk" && !(a > sw))
+        return "קוטר השקע חייב להיות גדול מקוטר הקידוח";
+    if (t === "two" && !(a > sw))
+        return "המרחק בין הקידוחים קטן מהקוטר";
+    return null;
+}
+
+});
+root.CADTEXT=M.cadText;root.CADFONTS=M.cadFonts;root.CADJOIN=M.cadJoin;root.HOLES=M.holeTypes})(typeof window!=="undefined"?window:globalThis);
 /* DXF tag splicer: a DXF file is a list of (group code, value) pairs. We read the customer's template into
    "objects" (each starts at a code-0 pair), add/replace objects, and write it back. Nothing else
    about the template changes: its layers, text styles, dimension styles and every object we do not
@@ -1816,7 +1875,8 @@ const FM={" ": [1, 278], "!": [2, 278], "\"": [3, 355], "#": [4, 556], "$": [5, 
 const $=i=>document.getElementById(i),clone=o=>JSON.parse(JSON.stringify(o)),uid=()=>Math.random().toString(36).slice(2,8);
 const r2=v=>Math.round(v*100)/100,N=v=>String(r2(v)),MM='מ"מ',clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 /* ---------- model ---------- */
-const HT={slot:{n:'מוארך',c:'in',f:['sw','sh','hc','hy','rad'],d:[22,40]},round:{n:'קידוח עגול',c:'in',f:['sw','hc','cy'],d:[14,14]},csk:{n:'קידוח קוני',c:'in',f:['sw','a','hc','cy'],d:[14,14,26]},two:{n:'שני קידוחים',c:'in',f:['sw','a','hc','cy'],d:[12,50,38]},rect:{n:'מלבני',c:'in',f:['sw','sh','rad','hc','hy'],d:[40,60]},ell:{n:'אליפסה',c:'in',f:['sw','sh','hc','hy'],d:[30,50]},cyl:{n:'צילינדר',c:'in',f:['sw','sh','a','hc','hy'],d:[18,34,11]},
+/* the 7 types inside the glass come from the site (lib/glass/holeTypes.ts, compiled in as HOLES): one source for both tools */
+const HT={...HOLES.HOLE_TYPES,
  uo:{n:'U מעוגל',c:'open',f:['sw','sh','pos'],d:[45,30]},ur:{n:'מלבני פתוח',c:'open',f:['sw','sh','rad','pos'],d:[40,60]},half:{n:'חצי עיגול',c:'open',f:['dia','pos'],d:[25,50]},ears:{n:'אוזני מיקי (ציר)',c:'open',f:['sw','sh','a','pos'],d:[40,64,16]},
  cr:{n:'פינה מלבנית',c:'cor',f:['sw','sh','rad'],d:[60,50]},cc:{n:'פינה קטומה',c:'cor',f:['sw','sh'],d:[50,50]},co:{n:'פינה מעוגלת',c:'cor',f:['sw'],d:[50,50]}};
 const HG=[['סגורים, בתוך הזכוכית','in'],['פתוחים לקצה','open'],['בפינה','cor']],RR={rect:1,ur:1,cr:1};
@@ -1846,7 +1906,7 @@ function relax(s){const G=hasGap(s),f=(o,p)=>un(o,p)?0:o[p];
   for(const h of d.holes){const T=HT[h.type],nd=needU(h),t=h.type,D=T.d;if(h.un)for(const p in h.un)if(!nd.includes(p))delete h.un[p];
    if(un(h,'sw'))h.sw=r2(Math.min(D[0],d.W*.3));if(un(h,'sh'))h.sh=r2(Math.min(D[1],s.H*.2));
    if(un(h,'a'))h.a=r2(t=='cyl'?h.sw*.6:t=='csk'?h.sw*1.8:t=='ears'?Math.min(D[2],h.sh*.4,h.sw*.6):D[2]);if(un(h,'rad'))h.rad=r2(Math.min(8,h.sw/3,h.sh/3));
-   if(t=='round'||t=='csk'||t=='co')h.sh=h.sw;if(t=='two')h.sh=r2(h.a+h.sw);if(t=='half'){if(h.e=='s')h.sw=h.sh/2;else h.sh=h.sw/2}
+   if(t=='co')h.sh=h.sw;h.sh=HOLES.heightOf(t,h.sw,h.sh,h.a);if(t=='half'){if(h.e=='s')h.sw=h.sh/2;else h.sh=h.sw/2}
    if(T.c=='cor'||T.c=='open'&&h.e=='s')h.hc=h.sw/2;else if(un(h,'hc'))h.hc=r2(T.c=='open'?d.W/2:Math.min(h.sw/2+17,d.W-h.sw/2));
    if(T.c=='cor')h.hy=h.v=='b'?0:s.H-h.sh;else if(T.c=='open'&&h.e!='s')h.hy=h.e=='b'?0:s.H-h.sh;else if(un(h,'hy'))h.hy=r2(Math.min(s.H*[.36,.55,.18,.72,.27,.45][d.holes.indexOf(h)%6],s.H-h.sh))}}return s}
 function missing(s){const G=hasGap(s),o=[],c=(x,p,k)=>{if(un(x,p))o.push(k+p)};c(s,'H','s:');for(const d of s.doors.slice().reverse()){const K='d:'+d.id+':';c(d,'W',K);if(G){c(d,'L',K);c(d,'R',K)}if(d.pr=='frame')for(const p of['fl','fr','ft','fb'])c(d,p,K);for(const h of d.holes)for(const p of need(h))if(un(h,p=='cy'?'hy':p))o.push(`h:${d.id}:${h.id}:${p}`)}
@@ -1862,12 +1922,9 @@ function mirror(s){const old=VW[s.vw];s.vw=s.vw=='out'?'in':'out';if(s.tx.view==
 /* handle side: opposite the hinges. auto = the side of the lock cut-out */
 const handle=d=>{if(d.swing=='none')return null;if(d.swing!='auto')return flip[d.swing];const h=d.holes.find(h=>HT[h.type].c!='cor'&&h.type!='ears'&&h.e=='s'||HT[h.type].c=='in');return h?h.side:null};
 /* ---------- cut-out geometry, mm, door coordinates ---------- */
-const arcP=(x,y,r,a,b)=>{const n=Math.max(4,Math.ceil(Math.abs(b-a)/5));return[...Array(n+1)].map((_,i)=>{const t=(a+(b-a)*i/n)*Math.PI/180;return[x+r*Math.cos(t),y+r*Math.sin(t)]})};
-const hx0=(d,h)=>h.side=='l'?h.hc-h.sw/2:d.W-h.hc-h.sw/2,hrad=h=>Math.min(h.rad===''?1e9:h.rad,h.sw/2,h.sh/2);
-function closed(d,h){if(HT[h.type].c!='in')return[];const x=hx0(d,h),y=h.hy,w=h.sw,H=h.sh,m=x+w/2,R=w/2;switch(h.type){case'round':return[{c:[m,y+R],r:R}];case'csk':return[{c:[m,y+R],r:R},{c:[m,y+R],r:h.a/2,csk:1}];case'two':return[{c:[m,y+R],r:R},{c:[m,y+R+h.a],r:R}];
- case'ell':return[{p:arcP(0,0,1,0,355).map(q=>[m+q[0]*w/2,y+H/2+q[1]*H/2])}];
- case'cyl':{const b=Math.asin(Math.min(1,h.a/w))*180/Math.PI,q=h.a/2;return[{p:[...arcP(m,y+H-R,R,-90+b,270-b),...arcP(m,y+q,q,180,360)]}]}
- default:{const k=hrad(h);return[{p:[...arcP(x+w-k,y+k,k,-90,0),...arcP(x+w-k,y+H-k,k,0,90),...arcP(x+k,y+H-k,k,90,180),...arcP(x+k,y+k,k,180,270)]}]}}}
+const arcP=HOLES.arcP;
+const hx0=(d,h)=>h.side=='l'?h.hc-h.sw/2:d.W-h.hc-h.sw/2;
+function closed(d,h){return HT[h.type].c!='in'?[]:HOLES.holeShape(h,hx0(d,h),h.hy)}
 const ring=q=>q.p||arcP(q.c[0],q.c[1],q.r,0,355);
 /* open notch as [along edge, depth] */
 function notch(h,w,D){if(h.type=='half')return arcP(w/2,0,w/2,180,0);if(h.type=='ears'){const e=h.a/2;return[[0,0],...arcP(0,D,e,-90,-360),...arcP(w,D,e,180,-90),[w,0]]}const k=h.type=='uo'?Math.min(w/2,D):Math.min(h.rad||0,w/2,D);return[[0,0],...arcP(k,D-k,k,180,90),...arcP(w-k,D-k,k,90,0),[w,0]]}
@@ -1889,7 +1946,7 @@ function errors(s){const e=[],G=hasGap(s);
  for(const d of s.doors){const p=`דלת ${d.n}: `;if(!(d.W>0)||d.W>10000)e.push(p+'הרוחב חייב להיות בין 1 ל-10,000 מ"מ');if(G&&d.W-d.L-d.R<30)e.push(p+'זכוכית הפנים צרה מ-30 מ"מ: הגדל את הרוחב או הקטן את הנסיגות');
   if(d.pr=='frame'){if(d.W-d.fl-d.fr<10)e.push(p+'ההדפסה רחבה מהזכוכית: הקטן את רוחב ההדפסה בצדדים');if(s.H-d.ft-d.fb<10)e.push(p+'ההדפסה גבוהה מהזכוכית: הקטן את רוחב ההדפסה למעלה ולמטה')}
   for(const h of d.holes){if(!(h.sw>0&&h.sh>0))e.push(p+'מידות הפינוי חייבות להיות גדולות מאפס');else if(h.hc-h.sw/2<-1e-6||h.hc+h.sw/2>d.W+1e-6||h.hy<-1e-6||h.hy+h.sh>s.H+1e-6)e.push(p+'הפינוי חורג מגבולות הזכוכית: הזז אותו פנימה או הקטן אותו');
-   if(h.type=='cyl'&&!(h.a>0&&h.a<h.sw))e.push(p+'רוחב הצוואר חייב להיות קטן מקוטר הצילינדר');if(h.type=='csk'&&!(h.a>h.sw))e.push(p+'קוטר השקע חייב להיות גדול מקוטר הקידוח');if(h.type=='two'&&!(h.a>h.sw))e.push(p+'המרחק בין הקידוחים קטן מהקוטר');if(h.type=='ears'){const[w,D]=h.e=='s'?[h.sh,h.sw]:[h.sw,h.sh];if(!(h.a>0&&h.a<w&&h.a/2<D))e.push(p+'קוטר האוזניים גדול מדי לפינוי')}}
+   {const m=HOLES.typeError(h.type,h.sw,h.a);if(m)e.push(p+m)}if(h.type=='ears'){const[w,D]=h.e=='s'?[h.sh,h.sw]:[h.sw,h.sh];if(!(h.a>0&&h.a<w&&h.a/2<D))e.push(p+'קוטר האוזניים גדול מדי לפינוי')}}
   if(!e.length&&clash(d,s))e.push(p+'שני פינויים פתוחים חופפים, או שהפינוי נוגע בפינה')}
  return e}
 function warns(s){const ok=(o,...p)=>!p.some(k=>un(o,k));const w=[],G=hasGap(s);for(const d of s.doors){const p=`דלת ${d.n}: `;
